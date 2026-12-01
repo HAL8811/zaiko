@@ -115,6 +115,9 @@ body:has(#lock:not([hidden])) { overflow: hidden; }
 .seg button { border: 0; background: transparent; padding: 0.25rem 0.8rem; border-radius: var(--r-pill); font-size: var(--t-xs); font-weight: 600; color: var(--ink-muted); cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .stores { flex-wrap: wrap; }
+/* 表示中のアラートをまとめて「対応済み」にするボタン（2026-12-01 ユーザー指定） */
+.bulk { padding: 0.4rem 0.9rem; border-radius: var(--r-pill); border: 1.5px solid var(--good, #2f855a); background: transparent; color: var(--good, #2f855a); font-weight: 700; cursor: pointer; white-space: nowrap; }
+.bulk:hover { background: var(--good-soft, rgba(47,133,90,.12)); }
 .search { flex: 1 1 14rem; min-width: 0; max-width: 22rem; padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); }
 
 .days { display: flex; gap: 0.25rem; overflow-x: auto; scrollbar-width: thin; border-block: 1px solid var(--border); background: var(--surface-muted);
@@ -283,6 +286,7 @@ button.stat[aria-pressed="true"] { outline: 2px solid currentColor; outline-offs
       </div>
       <input class="search" id="q" type="search" placeholder="商品名・販売先・番号で絞り込み" aria-label="絞り込み">
       <div class="seg stores" id="stores" role="group" aria-label="拠点"></div>
+      <button type="button" id="bulkDone" class="bulk" hidden></button>
       <span class="who">担当 <b id="whoLabel">–</b> <button type="button" id="logout">担当者を変える</button></span>
     </div>
     <div class="days" id="days" role="tablist" aria-label="予約日の月"></div>
@@ -567,8 +571,29 @@ function renderStores() {
   }));
 }
 
+// 今の絞り込み（種類・状況・月・拠点・キーワード）で表示中の、まだ対応済み／問題なしでないアラート
+const bulkTargets = () => [...state.alerts.values()].filter((a) => inView(a) && a.active !== false && a.status !== "対応済み" && a.status !== "問題なし");
+function renderBulk() {
+  const b = $("bulkDone"), n = bulkTargets().length;
+  b.hidden = !state.canWrite || !n;
+  b.textContent = `表示中の${n}件を対応済みにする`;
+}
+$("bulkDone").addEventListener("click", () => {
+  const list = bulkTargets();
+  if (!list.length || !confirm(`表示中の${list.length}件を「対応済み」にします。よろしいですか？（記録者：${who || "あなた"}）`)) return;
+  const at = new Date().toISOString();
+  for (const a of list) { a.status = "対応済み"; a.byName = who; a.at = at; }
+  render();
+  // 記録先（Google のシート）は同時に大量に書くと詰まるので、1件ずつ順に保存する
+  const b = $("bulkDone");
+  let p = Promise.resolve(), done = 0;
+  note(`対応済みを保存しています（0/${list.length}件）…`);
+  for (const a of list) p = p.then(() => save(a.key, { status: "対応済み" }, rowCache.get(a.key)?.by || document.createElement("span"))).then(() => note(`対応済みを保存しています（${++done}/${list.length}件）…`));
+  p.then(() => note(`${list.length}件を対応済みにしました`));
+});
+
 function render() {
-  renderNav(); renderStats(); renderRun(); renderStores(); renderDays(); renderRows();
+  renderNav(); renderStats(); renderRun(); renderStores(); renderDays(); renderRows(); renderBulk();
   document.querySelectorAll("[data-show]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.show === state.show)));
 }
 
@@ -579,6 +604,7 @@ function save(key, patch, byEl) {
     byEl.textContent = /ログイン/.test(e.message) ? "ログインが切れました。「担当者を変える」から入り直してください" : "保存できませんでした。もう一度選んでください";
   });
   writeChain.set(key, next);
+  return next; // 一括で対応済みにするとき、1件ずつ順に保存するため
 }
 
 function note(text, tone) { const n = $("note"); n.hidden = !text; n.textContent = text || ""; if (tone) n.dataset.tone = tone; else delete n.dataset.tone; }
